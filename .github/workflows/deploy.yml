@@ -1,0 +1,62 @@
+name: Build and deploy site
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Daily (UTC), so that a change merged into the source repository reaches the site
+    # within a day. A failed build leaves the site as it was.
+    - cron: "23 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  # Supersede stale pull-request builds, but let a running deployment finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The site is the docs/ directory of this branch of this repository.
+  SOURCE_REPOSITORY: HEP-KE/jazelle_reader
+  SOURCE_REF: main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ env.SOURCE_REPOSITORY }}
+          ref: ${{ env.SOURCE_REF }}
+          # The full history, for the date of the last change to the site.
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: docs/requirements.txt
+      - run: pip install -r docs/requirements.txt
+      # The date of the last commit that changed the site, so that neither a scheduled
+      # build nor a code-only commit advances "revised".
+      - run: SOURCE_DATE_EPOCH=$(git log -1 --format=%ct -- docs) bookspine build docs
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs/site
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
